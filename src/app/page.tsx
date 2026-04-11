@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import {
   getRandomWord,
   isValidWord,
@@ -19,7 +19,7 @@ const ROWS = 8;
 const KEYS = [
   ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
   ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
-  ["DEL", "Z", "X", "C", "V", "B", "N", "M", "⮐"],
+  ["DEL", "Z", "X", "C", "V", "B", "N", "M", "ENT"],
 ];
 
 export default function Home() {
@@ -29,6 +29,8 @@ export default function Home() {
   const [current, setCurrent] = useState("");
   const [shake, setShake] = useState(false);
   const [message, setMessage] = useState("");
+  const isTouchDevice = typeof window !== "undefined" && ("ontouchstart" in window || navigator.maxTouchPoints > 0);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const startGame = useCallback(() => {
     setSecret(getRandomWord());
@@ -71,7 +73,7 @@ export default function Home() {
       if (key === "DEL" || key === "BACKSPACE") {
         setCurrent((c) => c.slice(0, -1));
         setMessage("");
-      } else if (key === "⮐" || key === "ENTER") {
+      } else if (key === "ENT" || key === "ENTER") {
         submitGuess();
       } else if (/^[A-Z]$/.test(key) && current.length < 5) {
         setCurrent((c) => c + key);
@@ -81,7 +83,9 @@ export default function Home() {
     [gameState, current, submitGuess]
   );
 
+  // Physical keyboard (desktop)
   useEffect(() => {
+    if (isTouchDevice) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey) return;
       const k = e.key.toUpperCase();
@@ -91,15 +95,42 @@ export default function Home() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleKey]);
+  }, [handleKey, isTouchDevice]);
 
-  // Auto-submit on 5th letter
+  // Auto-submit on 5th letter (on-screen keyboard only)
   useEffect(() => {
-    if (current.length === 5 && gameState === "playing") {
+    if (!isTouchDevice && current.length === 5 && gameState === "playing") {
       const t = setTimeout(() => submitGuess(), 300);
       return () => clearTimeout(t);
     }
-  }, [current, gameState, submitGuess]);
+  }, [current, gameState, submitGuess, isTouchDevice]);
+
+  // Native input for mobile
+  const handleNativeInput = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const val = e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 5);
+      setCurrent(val);
+      setMessage("");
+    },
+    []
+  );
+
+  const handleNativeSubmit = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      submitGuess();
+      // Reset the native input after submit
+      if (inputRef.current) inputRef.current.value = "";
+    },
+    [submitGuess]
+  );
+
+  // Keep native input in sync
+  useEffect(() => {
+    if (isTouchDevice && inputRef.current) {
+      inputRef.current.value = current;
+    }
+  }, [current, isTouchDevice]);
 
   // Start screen
   if (gameState === "start") {
@@ -218,30 +249,57 @@ export default function Home() {
         ))}
       </div>
 
-      {/* Keyboard */}
-      <div className="w-full px-1.5 pb-4 pt-2 bg-gray-900/80 backdrop-blur">
-        {KEYS.map((row, ri) => (
-          <div key={ri} className="flex justify-center gap-1 my-1">
-            {row.map((key) => {
-              const isSpecial = key === "DEL" || key === "⮐";
-              return (
-                <button
-                  key={key}
-                  onTouchStart={(e) => e.preventDefault()}
-                  onClick={() => handleKey(key)}
-                  className={`flex items-center justify-center rounded-lg font-bold transition-colors active:bg-gray-600 ${
-                    isSpecial
-                      ? "px-3 h-14 text-xs bg-gray-700"
-                      : "w-[9vw] max-w-[40px] h-14 text-base bg-gray-700"
-                  }`}
-                >
-                  {key}
-                </button>
-              );
-            })}
+      {/* Mobile: native input */}
+      {isTouchDevice ? (
+        <form onSubmit={handleNativeSubmit} className="w-full px-4 pb-6 pt-2 bg-gray-900/80 backdrop-blur">
+          <div className="flex gap-3 items-center">
+            <input
+              ref={inputRef}
+              type="text"
+              inputMode="text"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Type your guess..."
+              value={current}
+              onChange={handleNativeInput}
+              className="flex-1 h-14 px-4 rounded-xl bg-gray-800 border border-gray-700 text-white text-lg font-mono uppercase tracking-widest placeholder:text-gray-600 focus:outline-none focus:border-yellow-500"
+            />
+            <button
+              type="submit"
+              disabled={current.length !== 5}
+              className="h-14 px-6 rounded-xl bg-gradient-to-r from-yellow-500 to-orange-500 text-gray-950 font-bold text-base disabled:opacity-30 disabled:cursor-not-allowed active:scale-95 transition-transform"
+            >
+              Go
+            </button>
           </div>
-        ))}
-      </div>
+        </form>
+      ) : (
+        /* Desktop: on-screen keyboard */
+        <div className="w-full px-1.5 pb-4 pt-2 bg-gray-900/80 backdrop-blur">
+          {KEYS.map((row, ri) => (
+            <div key={ri} className="flex justify-center gap-1 my-1">
+              {row.map((key) => {
+                const isSpecial = key === "DEL" || key === "ENT";
+                return (
+                  <button
+                    key={key}
+                    onClick={() => handleKey(key)}
+                    className={`flex items-center justify-center rounded-lg font-bold transition-colors active:bg-gray-600 ${
+                      isSpecial
+                        ? "px-3 h-14 text-xs bg-gray-700"
+                        : "w-[9vw] max-w-[40px] h-14 text-base bg-gray-700"
+                    }`}
+                  >
+                    {key}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
